@@ -120,7 +120,7 @@ def run_cmd(cmd: list[str], env: dict | None = None, timeout: int = 1800,
             cwd: Path = REPO_ROOT) -> tuple[int, float, str]:
     t0 = time.time()
     e = dict(os.environ)
-    e.update({"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1", "PYTHONPATH": str(REPO_ROOT)})
+    e.update({"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1", "PYTHONPATH": str(REPO_ROOT), "MPLBACKEND": "Agg"})
     if env:
         e.update(env)
     try:
@@ -482,11 +482,12 @@ class RevisionRunner:
                 self.record_error(key, f"torch py310 install failed: {t1}")
                 return
             pkgs2 = [
+                "setuptools<70", "wheel", "rich", "torchmetrics", "pyrootutils",
                 "pytorch-lightning==2.0.9", "hydra-core==1.3.2", "omegaconf==2.3.0",
                 "antlr4-python3-runtime==4.9.3", "fair-esm", "biopython",
                 "numpy<2", "scipy", "pandas", "pyarrow", "einops", "tqdm",
                 "huggingface_hub", "pyyaml", "scikit-learn", "transformers>=4.40,<5",
-                "biotite", "easydict", "omegaconf",
+                "biotite", "easydict", "matplotlib", "dm-tree", "ml-collections", "absl-py",
             ]
             rc2, dt2, t2 = run_cmd(["uv", "pip", "install", "--python", str(py310), *pkgs2], timeout=600)
             if rc2 != 0:
@@ -646,7 +647,8 @@ class RevisionRunner:
             st = torch.load(ck_p, map_location=device, weights_only=False)
             c_m = load_config("configs/benchmark_v2.yaml")
             apply_checkpoint_graph_config(c_m, st)
-            m = HoloGeoN(**model_kwargs_from_config(c_m, esm_dim=1280)).to(device).eval()
+            mkw = st.get("model_kwargs") or model_kwargs_from_config(st.get("config", c_m.as_dict()), 1280)
+            m = HoloGeoN(**mkw).to(device).eval()
             m.load_state_dict(st["model"], strict=True)
             id25_models.append((s, m, c_m.as_dict()))
 
@@ -1023,7 +1025,8 @@ class RevisionRunner:
                         st = torch.load(ck_p, map_location=device, weights_only=False)
                         c_m = load_config("configs/benchmark_v2.yaml")
                         apply_checkpoint_graph_config(c_m, st)
-                        m = HoloGeoN(**model_kwargs_from_config(c_m, esm_dim=esm_dim)).to(device).eval()
+                        mkw = st.get("model_kwargs") or model_kwargs_from_config(st.get("config", c_m.as_dict()), esm_dim)
+                        m = HoloGeoN(**mkw).to(device).eval()
                         m.load_state_dict(st["model"], strict=True)
                         seed_recs.append(decompose_table(m, ddf, store, c_m.as_dict(), flip_sign=flip_s))
                         del m
