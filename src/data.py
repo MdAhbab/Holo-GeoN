@@ -636,6 +636,8 @@ def build_sample_graph(
         mech = mech[start:end].float()
 
     # E_geo: predicted ESM-2 contacts OR real C-beta contact map (Arm E)
+    geo_bb = bool(cfg.get("geo_add_backbone", True))
+    geo_sl = bool(cfg.get("geo_add_self_loops", True))
     if cfg.get("true_contact_edges"):
         tmap = _load_true_contact_map(record["seq"], cfg.get("true_contacts_dir"))
         if tmap is not None and tmap.shape[0] >= end:
@@ -643,6 +645,8 @@ def build_sample_graph(
                 n, tmap[start:end, start:end],
                 top_k=cfg.get("graph_top_k", 16),
                 min_sep=cfg.get("contact_min_sep", 3),
+                add_backbone=geo_bb,
+                add_self_loops=geo_sl,
             )
         else:
             ce, cp = window_edges(record["contact_edges"], record["contact_probs"], start, end)
@@ -650,6 +654,8 @@ def build_sample_graph(
                 n, ce, cp,
                 top_k=cfg.get("graph_top_k", 16),
                 threshold=cfg.get("geo_threshold", 0.30),
+                add_backbone=geo_bb,
+                add_self_loops=geo_sl,
             )
     else:
         ce, cp = window_edges(record["contact_edges"], record["contact_probs"], start, end)
@@ -657,6 +663,8 @@ def build_sample_graph(
             n, ce, cp,
             top_k=cfg.get("graph_top_k", 16),
             threshold=cfg.get("geo_threshold", 0.30),
+            add_backbone=geo_bb,
+            add_self_loops=geo_sl,
         )
 
     if drop_cds:
@@ -787,7 +795,8 @@ class _ParentGraphCache:
 # via fork, once per DataLoader worker.
 _GRAPH_CFG_KEYS = (
     "true_contact_edges", "true_contacts_dir", "graph_top_k", "contact_min_sep",
-    "geo_threshold", "eps", "delta", "mech_max_degree", "neighborhood_hops",
+    "geo_threshold", "geo_add_backbone", "geo_add_self_loops",
+    "eps", "delta", "mech_max_degree", "neighborhood_hops",
     "use_str_stream", "str_topology_only",
 )
 _SHARED_GRAPH_CACHES: dict[tuple, _ParentGraphCache] = {}

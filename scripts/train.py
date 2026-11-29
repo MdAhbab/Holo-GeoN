@@ -798,6 +798,16 @@ def main() -> None:
                     help="ablation: disable the selective state-space mixer")
     ap.add_argument("--no-geo-stream", action="store_true",
                     help="ablation: disable the E_geo (contact graph) stream")
+    ap.add_argument("--geo-threshold", type=float, default=None,
+                    help="override E_geo predicted contact probability threshold")
+    ap.add_argument("--graph-top-k", type=int, default=None,
+                    help="override E_geo max neighbors per residue")
+    ap.add_argument("--no-geo-backbone", action="store_true",
+                    help="ablation: omit (i, i+1) chain-neighbor edges from E_geo")
+    ap.add_argument("--no-geo-self-loops", action="store_true",
+                    help="ablation: omit self-loop edges from E_geo")
+    ap.add_argument("--window", type=int, default=None,
+                    help="override residue window length around mutation site")
     ap.add_argument("--global-pool-readout", action="store_true",
                     help="ablation: replace the site-anchored readout with the "
                          "v1 global-pool formulation")
@@ -829,6 +839,11 @@ def main() -> None:
                 False if args.no_multi_layer else (True if args.use_multi_layer else None)
             ),
             "use_contact_burial": False if args.no_contact_burial else None,
+            "geo_threshold": args.geo_threshold,
+            "graph_top_k": args.graph_top_k,
+            "geo_add_backbone": False if args.no_geo_backbone else None,
+            "geo_add_self_loops": False if args.no_geo_self_loops else None,
+            "window": args.window,
             "strict_determinism": True if args.strict_determinism else None,
         },
     )
