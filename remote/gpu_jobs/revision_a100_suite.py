@@ -995,12 +995,17 @@ class RevisionRunner:
                 "corr_alpha_entropy": round(safe_pearson(al, en), 4),
             }
 
-        # Load tables once
+        # Load tables via load_mutation_table so fireprotdb_hf25's substitution column is parsed into site/wt_aa/mt_aa
+        cfg_load = load_config("configs/benchmark_v2.yaml")
+        def _load_norm(fn: str):
+            k = Path(fn).stem
+            norm_df, _ = load_mutation_table(str(self.data_dir / fn), kind="stability", overrides=cfg_load.column_overrides(k), max_protein_length=5000)
+            return norm_df
         tables = {
-            "fireprotdb_hf25": (pd.read_parquet(self.data_dir / "fireprotdb_hf25.parquet"), True),
-            "s669": (pd.read_parquet(self.data_dir / "s669_holdout.parquet"), False),
-            "s1724_hf25": (pd.read_parquet(self.data_dir / "s1724_thermomutdb_hf25.parquet"), False),
-            "domainome_hf25": (pd.read_parquet(self.data_dir / "domainome_apca_hf25.parquet"), False),
+            "fireprotdb_hf25": (_load_norm("fireprotdb_hf25.parquet"), False),
+            "s669": (_load_norm("s669_holdout.parquet"), False),
+            "s1724_hf25": (_load_norm("s1724_thermomutdb_hf25.parquet"), False),
+            "domainome_hf25": (_load_norm("domainome_apca_hf25.parquet"), False),
         }
 
         decomp_out = {}
