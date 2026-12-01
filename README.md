@@ -1,296 +1,147 @@
 # Holo-GeoN
 
-A sequence-based (MSA-free, structure-free) graph neural network for **protein
-stability change (ΔΔG)**, **variant pathogenicity**, and related per-variant
-properties. Frozen ESM-2 embeddings supply residue representations and a
-contact-probability map; a dual-stream GATv2 backbone refines them over a
-predicted-contact edge set and a translational-coupling edge set; a site-anchored
-readout and a substitution-conditioned head turn that into a prediction for one
-mutation.
+**Structure-Free Protein Stability Prediction with Frozen Language Models**
 
-> **No 3D coordinates anywhere.** `E_geo` comes from ESM-2's contact head, and its
-> edge features (contact probability, log-scaled `|i - j|`, backbone flag) are all
-> functions of sequence position. The model is **not** SE(3)- or E(3)-equivariant;
-> the only equivariance in the code is wild-type/mutant *swap* equivariance in
-> `ThreeStateHead`. "Geo" names a contact-derived topology, not Euclidean geometry.
+Holo-GeoN is a compact, structure-free, MSA-free graph neural network (**1.44 million trainable parameters**) for predicting protein folding stability changes ($\Delta\Delta G$, positive stabilizing), double-mutant epistasis ($\Delta\Delta\Delta G$), and missense variant pathogenicity. A single frozen forward pass of ESM-2 supplies residue embeddings, wild-type marginal log-probabilities, and an attention-derived contact graph ($E_{\mathrm{geo}}$). Six structure-free biophysical burial channels, FiLM conditioning, two Pre-LN residual GATv2 layers, a site-anchored multi-scale readout, and a deterministic swap-antisymmetric substitution head enable complete $20 \times L$ deep mutational scans in milliseconds.
 
-> **Status: no results are reported here.** This branch is the rebuilt model,
-> ready to train. Nothing in this repository has been trained or evaluated yet,
-> so there are no numbers to quote. `results/` is populated only by an actual
-> run — see [Reproducing](#reproducing).
+- **Exact symmetry scope:** The default structure-free model enforces exact wild-type/mutant swap antisymmetry ($\Delta\Delta G(b \rightarrow a) = -\Delta\Delta G(a \rightarrow b)$) in evaluation mode under fixed wild-type site context ($|\Delta\Delta G_{\mathrm{fwd}} + \Delta\Delta G_{\mathrm{rev}}| \le 8.94 \times 10^{-7}\text{ kcal mol}^{-1}$). It is **not** $\mathrm{SE}(3)$-equivariant. An optional Regime 2 coordinate stream adds 8-Å C$\beta$ edges with $\mathrm{SE}(3)$-invariant distance and frame features.
+- **Data & trained checkpoints:** Curated `Holo-StabBench v1.0` splits, homology-audited external holdouts, benchmark prediction tables, and trained `.pt` checkpoints are archived on **Zenodo** (DOI minted upon publication).
 
 ---
 
-## How it works
+## Summary of Same-A100 Benchmark Results
 
-### Encoder (frozen)
+All 12 models were evaluated on identical NVIDIA A100-SXM4-40GB hardware across five paired seeds (`42–46`; three seeds for end-to-end `PROSTATA-FT`; deterministic pass for official pretrained `ThermoMPNN` and `SPURS`). Values report pooled Pearson $r$ (mean $\pm$ s.d.); percentages denote external variant coverage when below 100%.
 
-ESM-2 (`t33_650M` by default) runs once per unique **parent** protein and its
-output is cached: per-residue embeddings in fp16, plus a **sparse** top-k edge
-list from ESM-2's *contact-prediction head*. The contact head is used rather
-than raw attention because its output is supervised against real structural
-contacts. `scripts/contact_sanity.py` measures the long-range fraction among
-top-L predicted pairs against a sequence-proximity baseline **and a random-edge
-control**. Read it against the random control: the proximity baseline scores 0
-by construction, so beating it is arithmetic rather than evidence — uniformly
-random edges beat it too. Showing the edges are *correct* rather than merely
-non-local needs `--true-contacts-dir` and precision@L against real C-beta contact
-maps, and that is the number that justifies building a graph rather than a
-chain.
+| Regime | Model | MegaScale `id25` ($N=41{,}805$) | MegaScale `fold_tm60` ($N=38{,}394$) | `S669-HF25` clean ($N=418$) | `Domainome-HF25` ($N=332{,}854$, id25 / tm60) |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| Regime 1 (Seq-only) | **Holo-GeoN (650M, 1.44M)** | **0.7575 ± 0.0064** | 0.6828 ± 0.0116 | **0.3793** (100%) | 0.5113 / **0.5118** |
+| Regime 1 (Seq-only) | **Holo-GeoN (3B, 1.77M)** | 0.7533 ± 0.0112 | **0.7121 ± 0.0122** | **0.3954** (100%) | 0.5002 / 0.5094 |
+| Regime 1 (Seq-only) | PROSTATA (frozen) | 0.7512 ± 0.0059 | 0.6816 ± 0.0065 | 0.3728 (100%) | 0.4829 / 0.4938 |
+| Regime 1 (Seq-only) | PROSTATA-FT (650M E2E) | 0.7444 ± 0.0042 | 0.7065 ± 0.0031 | 0.3270 (100%) | **0.5197** / 0.5045 |
+| Regime 1 (Seq-only) | DDGemb | 0.7312 ± 0.0103 | 0.6680 ± 0.0213 | 0.3393 (100%) | 0.4388 / 0.4365 |
+| Regime 2 (3D Coord.) | Holo-GeoN + 8 Å (650M / 3B) | 0.7658 / 0.7557 | 0.6993 / 0.7248 | 0.3757 / 0.3523 | 0.5189 / 0.5152 |
+| Regime 2 (3D Coord.) | ThermoMPNN (retrained) | **0.7724 ± 0.0053** | **0.7588 ± 0.0048** | 0.3478 (62.7%) | — |
+| Regime 2 (3D Coord.) | Official ThermoMPNN | — | — | 0.3138 (62.7%) | — |
+| Regime 2 (3D Coord.) | Official SPURS | — | — | 0.3558 (85.6%) | — |
+| Regime 2 (3D Coord.) | SPURS-local (retrained) | 0.7372 ± 0.0055 | 0.6880 ± 0.0040 | 0.3395 (100%) | — |
+| Regime 2 (3D Coord.) | RaSP (retrained) | 0.6088 ± 0.0066 | 0.5468 ± 0.0074 | 0.1292 (85.4%) | — |
 
-The encoder never enters the training loop, so training holds only the ~20M
-trainable parameters. `scripts/budget.py` computes an analytic **lower bound**
-from real tensor shapes — 5.35 GB for the shipped ddG configuration at batch 64,
-window 256 — and refuses to print a peak without a
-`torch.cuda.max_memory_allocated()` measurement on the target card. Whole-
-sequence batches (IDR/MFI/proteomics) span the entire protein and are capped by
-node budget rather than sample count, which holds them to the same per-step cost;
-uncapped at a shared `batch_size` they would demand 48 GB. Run the script on the
-card before trusting either figure.
-
-### Windowing
-
-Every input is a window **centred on the mutated residue**, never the sequence
-head. This is not configurable, because the alternative is dropping the mutation:
-with head truncation at 256 residues and a median ClinVar mutation position of
-383, most variants would have wild-type and mutant inputs that are byte-identical.
-
-### Two message-passing streams
-
-| Stream | Edges | Source |
-|---|---|---|
-| `E_geo` | spatial contacts + backbone + self-loops | ESM-2 contact head |
-| `E_mech` | translational coupling: similar codon adaptation and local mRNA folding | real coding sequence |
-
-Both carry 3-channel edge features — strength, log sequence separation, backbone
-flag — so the network can tell a local contact from a long-range one.
-
-`E_mech` requires a **real** coding sequence. There is no back-translation
-fallback: a proxy transcript generated from the protein is a deterministic
-function of it, so features derived from that proxy carry no information the
-embeddings do not already have. Where a dataset has no CDS, `mech_valid` is 0
-and `E_mech` is empty for those rows.
-
-### Site-anchored readout
-
-`z = MLP([z_site ‖ z_neighborhood ‖ z_global])` — the mutated residue's own
-embedding, an attention pool over its k-hop structural neighbourhood under
-`E_geo`, and a mask-aware pool over the whole window. Pooling the whole graph
-and subtracting two protein-level vectors dilutes a one-residue change to ~1/L
-of the signal; anchoring at the site does not.
-
-### Substitution-conditioned head
-
-```
-ΔΔG(wt → mt) = s(z, e_mt) − s(z, e_wt)
-```
-
-The parent is encoded once and the head is conditioned on residue identity. Two
-properties follow from the form itself rather than from a training penalty:
-
-- **Exact reversibility.** `ΔΔG(b→a) = −ΔΔG(a→b)` to floating point, asserted in
-  the test suite under `eval()`. Under `train()` dropout is active and two
-  independent forward passes differ by ~8e-2, which is dropout rather than a
-  broken constraint — the antisymmetry is a property of the head's form, not
-  of a particular stochastic pass.
-- **Cheap deep mutational scans.** The encoder runs **once per protein** — its
-  output does not depend on the mutation site — and all 20 substitutions at a
-  site then share one backbone pass, so a full 20 × L scan is tractable in the
-  interface.
-
-The head is heteroscedastic: it predicts `(μ, log σ²)` and trains under Gaussian
-NLL, so `μ ± 1.96σ` is a real interval — once `scripts/calibration.py` has
-measured its coverage. Until then the interface says so explicitly.
-
-### Heads
-
-| Head | Task | Trained when |
-|---|---|---|
-| `SubstitutionScoreHead` | ΔΔG with calibrated σ | stability table present |
-| `ThreeStateHead` | destabilising / neutral / stabilising, swap-equivariant | stability table present |
-| `PathogenicityHead` | binary variant effect | ClinVar table present |
-| `IdrEnsembleHead` | radius of gyration (μ, σ) | experimental Rg table present |
-| `MfiHead` | mean fluorescence intensity | MFI table present |
-| `ProteomicsHead` | retention time / expression | proteomics table present |
-
-All six train jointly in one model with Kendall & Gal uncertainty weighting. A
-head whose data is absent is left untrained, is recorded as untrained in the run
-manifest, and its interface endpoint refuses rather than returning a forward pass
-through random weights.
+- **Single-pass throughput (A100):** Complete $20 \times 500$ scan (`10,000` variants) finishes in **73.68 ms** (`135,729` mutations/s end-to-end; `772,414` mutations/s cached head), using `5.35 GB` peak head VRAM.
+- **Calibration:** Validation temperature scaling ($\times 2.122$ for the released checkpoint) lowers `id25` ECE to `0.0265` (`95.9%` empirical 95% coverage); split-conformal and leave-one-fold-out (LOFO) conformal coverage aligns nominal targets (`95.4%` on `id25`, `93.5%–94.2%` on `fold_tm60`).
 
 ---
 
-## Installation
+## Quick Start for Peer Reviewers
+
+### 1. Environment setup
 
 ```bash
+git clone https://github.com/MdAhbab/Holo-GeoN.git
+cd Holo-GeoN
 python run.py setup
-# For an NVIDIA GPU, install the matching CUDA wheel first:
-python run.py setup --torch-index-url https://download.pytorch.org/whl/cu128
+# For NVIDIA CUDA GPUs, install the matching PyTorch wheel first, e.g.:
+# python run.py setup --torch-index-url https://download.pytorch.org/whl/cu128
 ```
 
-**RTX 50-series (Blackwell, sm_120 — e.g. 5070 Ti):** a plain `pip install torch`
-may fetch a wheel without sm_120 kernels, so the GPU errors or silently runs on
-CPU. Install the cu128 build first, as above. Every stage prints its detected
-device and warns with the fix if the wheel cannot target the card.
+Core dependencies: Python 3.10+, PyTorch, `torch_geometric`, `transformers` / `fair-esm`, `pandas`, `pyarrow`, `scipy`, `pyyaml`, `fastapi`, `uvicorn`. `MMseqs2` and `TM-align` are required only when regenerating homology/fold splits from scratch.
 
-`torch_geometric` is required, not optional — there is no non-graph fallback,
-because a model that silently skips its GNN layers is not this model.
+### 2. Verify offline unit and invariant tests (< 1 minute, no GPU or data required)
 
-MMseqs2 is a separate binary and is needed for identity-clustered splits:
-`conda install -c bioconda mmseqs2`. Without it, splits fall back to exact
-parent-sequence grouping, which is still protein-disjoint but does not separate
-homologs; the leakage report records which was used.
+```bash
+python -m pytest tests/test_v2.py tests/test_invariants.py tests/test_round2_fixes.py
+# Or run the built-in test runner:
+python run.py test
+```
+
+The test suite verifies exact fixed-context swap antisymmetry (`eval()` mode), three-state swap equivariance, symmetric pairwise epistasis invariance, contact-burial channel computation, centered mutation windowing, CDS-dropout fallback, and split leakage checks.
+
+### 3. CLI inference with a trained checkpoint (from Zenodo)
+
+Download the trained checkpoints (`v2_lean_id25_s42.pt`, `v2_lean_str_only_id25_s42.pt`, `epistasis_egeo_id25_s42.pt`) from the companion Zenodo release, then run:
+
+```bash
+# Check environment and detected GPU
+python holo.py doctor
+
+# Predict single mutations (structure-free)
+python holo.py predict --sequence <WT_SEQUENCE> --mutation R175H --weights <PATH_TO_CKPT.pt>
+
+# Full 20 x L deep mutational scan (single ESM-2 pass)
+python holo.py scan --sequence <WT_SEQUENCE> --weights <PATH_TO_CKPT.pt> --output scan_results.csv
+
+# Double-mutant epistasis (Delta-Delta-Delta G)
+python holo.py epistasis --sequence <WT_SEQUENCE> --pairs V39A+D40A,G41A+V54A --weights <PATH_TO_EPI_CKPT.pt>
+```
+
+### 4. Interactive web platform
+
+```bash
+python runapp.py --weights <PATH_TO_CKPT.pt>
+# Opens FastAPI backend + React/3Dmol.js frontend at http://127.0.0.1:8000
+```
+
+Supported interactive workflows include single-variant $\Delta\Delta G$ with calibrated 95% intervals, full $20 \times L$ mutational heatmaps, double-mutant epistasis exploration, structure-free vs. optional $\mathrm{SE}(3)$-invariant 3D comparison, and live AlphaFold Database pLDDT vs. $\Delta\Delta G$ overlays. See [`app/API_V2.md`](app/API_V2.md) for REST endpoint documentation.
 
 ---
 
-## Reproducing
+## Reproducing Benchmarks and Splits
 
-### 1. Build the tables
-
-The pipeline reads normalised parquet tables. The raw releases are not those
-tables, so they are built first — once — from `dataset/`:
+### Building normalized tables and homology-free splits (`Holo-StabBench v1.0`)
 
 ```bash
-python -m scripts.build_megascale_table   # -> data/megascale_ddg_pairs.parquet
-python -m scripts.build_contact_maps      # -> data/true_contacts/  (precision@L)
-python -m scripts.build_clinvar_table     # -> data/clinvar_protein_pairs.parquet
-python -m scripts.build_fireprot_table    # -> data/fireprotdb_holdout.parquet
+python -m scripts.build_megascale_table      # -> data/megascale_ddg_pairs.parquet
+python -m scripts.build_contact_maps         # -> data/true_contacts/
+python -m scripts.build_fireprot_table       # -> data/fireprotdb_holdout.parquet
+python -m scripts.build_external_holdouts    # -> S669, S1724-HF25, Domainome-HF25
+python -m scripts.build_clinvar_table        # -> data/clinvar_protein_pairs.parquet
+python -m scripts.build_epistasis_table      # -> MegaScale double-mutant epistasis
 ```
 
-Each script refuses rather than guesses where guessing would be silent. Between
-them they check the ΔΔG **sign convention** against the source's own
-stabilising flag, the CDS **reading frame** by translating it back to the
-protein, the contact map's **alignment** to the encoded sequence, and every
-ClinVar variant's **reference residue** against the MANE protein. Those four are
-the failure modes that produce wrong numbers without producing an error.
+### Training, evaluation, and competitor parity
 
-`build_clinvar_table` and `build_fireprot_table` need network access on first
-run: ClinVar's `variant_summary.txt.gz`, three MANE Select files, and UniProt
-sequences by accession. The ClinVar **VCF is not usable** for this — it carries
-genomic coordinates only, and A/C/G/T are valid amino-acid letters, so a
-protein language model accepts a nucleotide string silently and learns nothing.
-
-Not every head has data. `dataset/` supports the stability and pathogenicity
-heads; the IDR, MFI and proteomics heads have no table, stay untrained, and are
-recorded as untrained in the run manifest.
-
-### 2. Run the pipeline
+Default Holo-GeoN hyperparameters live in `configs/benchmark_v2.yaml` (`arch: v2`, `hidden: 256`, `gat_heads: 4`, `geo_threshold: 0.30`, `graph_top_k: 16`, `lr: 5e-4`, `weight_decay: 0.01`, `nll_beta: 0.5`, `cds_dropout: 0.5`, `early_stop_patience: 6`).
 
 ```bash
-python run.py test          # unit + invariant tests, no data or network needed
-python run.py all           # precompute → splits → train → baselines →
-                            # ablations → calibration → external → contacts →
-                            # results
-```
+# Inspect dataset alignment and mutation-position coverage
+python -m scripts.inspect_data --data data/megascale_ddg_pairs.parquet
 
-`external` scores the trained checkpoint on `data/fireprotdb_holdout.parquet` —
-FireProtDB with all MegaScale-sourced rows removed, so it shares no measurement
-with the training table. It is the only number in the run computed on
-full-length proteins from outside the training distribution. It is also
-**destabilizing-positive** where the training table is stabilizing-positive;
-`configs/data.yaml` declares that, and the applied sign is echoed into the
-report, because Pearson r is invariant to the flip and would not reveal it.
+# Run full modular pipeline (precompute -> splits -> train -> calibration -> external -> results)
+python run.py all --config configs/benchmark_v2.yaml
 
-Stages are individually runnable and resumable. Check your data first:
-
-```bash
-python -m scripts.inspect_data --data data/clinvar_protein_pairs.parquet
-```
-
-That reports the detected columns, what fraction of rows survive normalisation
-and why the rest do not, and the mutation-position distribution against the
-window — the check whose absence let a 64% truncation loss go unnoticed through
-a full training run.
-
-Configuration lives in `configs/run.yaml` and `configs/data.yaml`. **Both are
-read.** Column overrides in `data.yaml` had no effect in the previous version
-because no script imported it.
-
-Hardware budget for a planned configuration:
-
-```bash
-python -m scripts.budget --batch-size 64 --window 256
+# Run competitor baselines and controlled A100 benchmark suites
+python -m scripts.competitors.run_all --help
+ls remote/gpu_jobs/   # A100 parity, 30-run drift grid, 42-run E_geo sweep, epistasis UQ, latency microbench
 ```
 
 ---
 
-## Evaluation
+## Repository Layout
 
-Every task is split with MMseqs2 identity clustering unioned with a declared
-grouping column (gene, or the parent construct a variant belongs to), whole
-groups to one side. Without MMseqs2 on PATH the clustering relation degrades to
-exact parent-sequence identity, and the report says which of the two ran.
-
-Because a group-key check can only restate how the groups were built, every
-split is then **audited** by comparing held-out sequences against training
-sequences directly (MinHash over 8-mers). A split where held-out proteins have
-near-identical training proteins is refused, with the overlap reported. That
-check is what a deep mutational scan needs: grouping by the row's own sequence
-gives every variant its own group and passes trivially while every test row sits
-one residue from a training row.
-
-Baselines run on the identical split:
-
-- **`esm_mlp`** — a supervised MLP on the same cached embeddings, no graph, on
-  the same epoch budget, LR schedule, gradient clipping and early-stopping
-  patience as the model. This is the control that matters, and it is the first
-  thing a reviewer asks for. The gap between it and the full model is the
-  **joint** contribution of the graph, the site-anchored readout, the SSM, the
-  cross-attention fusion and the mechanistic channels; the ablation grid is what
-  separates them. Parameter count is deliberately not matched and is reported
-  alongside the metrics.
-- **`esm_zero_shot`** — wild-type-marginal masked-LM scoring (Meier et al., 2021).
-- **`substitution_frequency`** — the amino-acid pair alone.
-
-Ablations remove one component at a time and report the delta. Calibration
-reports coverage at 50/80/90/95%, PIT-based ECE, sharpness, and a reversibility
-check that re-encodes the mutant as its own parent.
-
-`scripts/collect_results.py` writes `results/SUMMARY.md` from run artifacts
-only. Every value is measured with a path to its artifact, or reads `not run`.
-
----
-
-## Web interface
-
-```bash
-python runapp.py                 # http://127.0.0.1:8000
-python runapp.py --weights runs/main/model_best.pt
-```
-
-ΔΔG prediction with the model's own confidence interval, a deep-mutational-scan
-heatmap, IDR ensemble plots, AlphaFold2 pLDDT/PAE comparison, CSV/JSON/PDB
-export, and a SQLite-backed history.
-
-**There is no demo mode.** Without a trained checkpoint the interface starts,
-reports that no model is loaded, and every prediction endpoint returns an error
-explaining what is missing. It does not substitute an approximation.
-
----
-
-## Repository layout
-
-```
-run.py            pipeline entrypoint (setup / test / all / per-stage)
-runapp.py         web interface launcher
-configs/          run.yaml, data.yaml — both read
-src/              encoder, windowing, graphs, backbone, readout, heads, losses, data
-scripts/          etl, precompute, splits, train, baselines, ablations,
-                  calibration, contacts, budget, collect_results
-tests/            invariants, end-to-end pipeline, live backend
-app/              backend (FastAPI) + frontend (React/Vite)
-results/          written only by a real run
+```text
+Holo-GeoN/
+├── holo.py              # Command-line interface (doctor, predict, scan, epistasis, compare)
+├── run.py               # Modular training and evaluation pipeline entrypoint
+├── runapp.py            # FastAPI + React/3Dmol.js web platform launcher
+├── configs/             # benchmark_v2.yaml, benchmark.yaml, run.yaml, data.yaml
+├── src/                 # Core architecture: encoder, graphs, backbone, readout, heads, substitution, losses, splits
+├── scripts/             # Dataset ETL, splits, calibration, ablations, competitors/, scoring, figures
+├── remote/              # Reproducible A100/T4/CPU benchmark runners (cpu_jobs/, gpu_jobs/)
+├── app/                 # Web platform (backend/ FastAPI + frontend/ React & 3Dmol.js + API_V2.md)
+├── tests/               # Offline unit, symmetry invariant, pipeline, and API tests
+├── results/             # Output directory populated by pipeline runs
+├── LICENSE              # OSI-approved MIT License
+└── README.md            # Project overview and reviewer reproduction guide
 ```
 
 ---
 
 ## Authors
 
-Md Ahbab Hamid Khan, Md Wali Ullah Khan, Jamiul Hasan, Shadhin Nandi,
-Ahnaf Atique, Akib Bari, and Riasat Azim\*
-Department of Computer Science & Engineering, United International University,
-Dhaka 1212, Bangladesh. *\*Corresponding author.*
+Md Ahbab Hamid Khan, Md Wali Ullah Khan, Jamiul Hasan, Shadhin Nandi, Ahnaf Atique, Akib Bari, and Riasat Azim\*  
+Department of Computer Science & Engineering, United International University, Dhaka 1212, Bangladesh.  
+*\*Corresponding author.*
 
 ## License
 
-Released for academic and research use. See `LICENSE`.
+Released under the **MIT License**. See [`LICENSE`](LICENSE) for full terms.

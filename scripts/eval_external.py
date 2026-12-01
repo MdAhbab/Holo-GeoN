@@ -208,6 +208,8 @@ def main() -> None:
     ap.add_argument("--cache", default=None)
     ap.add_argument("--device", default=None)
     ap.add_argument("--out", default=os.path.join("runs", "main"))
+    ap.add_argument("--window", type=int, default=None,
+                    help="optional override for window length during external evaluation")
     ap.add_argument("--rowwise", action="store_true",
                     help="score row-by-row with MutationDataset (legacy, slow) instead of "
                          "the per-protein batched fast path; same numbers either way")
@@ -258,6 +260,8 @@ def main() -> None:
 
     state = torch.load(args.checkpoint, map_location=device, weights_only=False)
     apply_checkpoint_graph_config(cfg, state)
+    if args.window is not None:
+        cfg.values["window"] = int(args.window)
     esm_dim = state.get("esm_dim", ESM_DIMS.get(cfg.esm_model, 1280))
     kwargs = state.get("model_kwargs")
     if kwargs is None and model_kwargs_from_config is not None:

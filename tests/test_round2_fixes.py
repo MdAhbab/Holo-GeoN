@@ -893,14 +893,14 @@ def test_r2_17_documentation_matches_the_code() -> None:
         with open(os.path.join(root, name), encoding="utf-8") as fh:
             return fh.read()
 
-    notes, readme = read("MIGRATION_NOTES.md"), read("README.md")
+    readme = read("README.md")
 
-    # The over-claim R1-23 was raised for, restated in the document that
-    # records R1-23.
+    # The over-claim R1-23 was raised for must stay absent from public docs.
     claim = "antisymmetry in both train and eval mode"
-    check(claim not in notes,
-          "MIGRATION_NOTES no longer claims antisymmetry holds in train mode")
-    check(claim not in readme, "nor does the README")
+    if os.path.exists(os.path.join(root, "MIGRATION_NOTES.md")):
+        check(claim not in read("MIGRATION_NOTES.md"),
+              "MIGRATION_NOTES no longer claims antisymmetry holds in train mode")
+    check(claim not in readme, "README does not claim antisymmetry holds in train mode")
 
     check("room to spare" not in readme,
           "the README no longer says the run fits 16 GB 'with room to spare'")

@@ -98,6 +98,8 @@ DEFAULTS: dict[str, Any] = {
     "use_esm_logits_prior": True, # v2 evolutionary WT-marginal log-odds anchor
     "use_contact_gate": True,    # v2 contact-gated epistasis head
     "site_anchored_readout": True,  # ablation axis; False is the v1 formulation
+    "geo_add_backbone": True,       # E_geo (i, i+1) chain-neighbor edges
+    "geo_add_self_loops": True,     # E_geo (i, i) self-loops
 
     # --- training ---
     "epochs": 60,
@@ -268,6 +270,8 @@ _CHECKPOINT_GRAPH_KEYS = (
     "true_contacts_dir",
     "graph_top_k",
     "geo_threshold",
+    "geo_add_backbone",
+    "geo_add_self_loops",
     "contact_min_sep",
     "eps",
     "delta",
