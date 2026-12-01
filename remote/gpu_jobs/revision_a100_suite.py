@@ -1076,8 +1076,8 @@ class RevisionRunner:
 
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
-        # Run 4 concurrent training/eval subprocesses on the 40 GB A100 (~90% GPU util, 3.5x faster!)
-        n_workers_gpu = 4 if (torch.cuda.is_available() and torch.cuda.get_device_properties(0).total_memory > 30e9) else 2
+        # Run 2 concurrent training/eval subprocesses (safe alongside R2 without CPU DataLoader starvation!)
+        n_workers_gpu = 2 if (torch.cuda.is_available() and torch.cuda.get_device_properties(0).total_memory > 30e9) else 1
         jobs_r5 = []
         for sp in ("id25", "fold_tm60"):
             sp_file = self.data_dir / f"splits_megascale_{sp}.parquet"
@@ -1105,7 +1105,7 @@ class RevisionRunner:
                 "--epochs", "20", "--num-workers", "2",
                 *extra_flags,
             ]
-            rc, dt, tail = run_cmd(cmd, timeout=900)
+            rc, dt, tail = run_cmd(cmd, timeout=1800)
             if rc != 0 or not (run_d / "model_best.pt").is_file():
                 self.record_error(item_key, tail)
                 return item_key, False, dt
